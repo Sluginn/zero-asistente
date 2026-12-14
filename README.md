@@ -25,7 +25,7 @@ Asistente de voz propio para PC y móvil. Funciona **sin Internet**: tu voz no s
 - Reconoce bien «oye cero».
 
 ### Lo que he aprendido
--lo que mas me ha sorprendido es que a tarves de sonidos (como un perro ladrando) sea capaz de sacar algo, aunque este mal, y luego a la par, le cueste interpretar palabras dichas por ti mismo cuando vas un poco rapido o te alejas lo minimo.
+-Lo que mas me ha sorprendido es que a tarves de sonidos (como un perro ladrando) sea capaz de sacar algo, aunque este mal, y luego a la par, le cueste interpretar palabras dichas por ti mismo cuando vas un poco rapido o te alejas lo minimo.
 ## Uso de IA
 Código generado con ayuda de Claude. La idea, el diseño, las pruebas y las conclusiones son mías.
 
