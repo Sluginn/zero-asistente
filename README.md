@@ -4,7 +4,7 @@ Asistente de voz propio para PC y móvil. Funciona **sin Internet**: tu voz no s
 
 ## Estado
 - [x] Prueba 1: voz a texto
-- [ ] Prueba 2: «oye cero» + órdenes
+- [x] Prueba 2: «oye cero» + órdenes
 - [ ] Prueba 3: arranque automático con Windows
 - [ ] App Android
 
@@ -26,6 +26,30 @@ Asistente de voz propio para PC y móvil. Funciona **sin Internet**: tu voz no s
 
 ### Lo que he aprendido
 -Lo que mas me ha sorprendido es que a tarves de sonidos (como un perro ladrando) sea capaz de sacar algo, aunque este mal, y luego a la par, le cueste interpretar palabras dichas por ti mismo cuando vas un poco rapido o te alejas lo minimo.
+
+## Prueba 2: «oye cero» + órdenes
+
+### Lo que yo creo que hace
+-El modelo empieza a procesar al escuchar "oye cero", al igual que los asistentes de google o iphone al escuchar "ok google" o "oye siri".
+-Hemos vuelto a poner el modelo 'pequeño', por lo que se supone que debe procesar peor las frases, pero como hemos empleado listas cerradas, mantendra un ratio de acierto superior.
+### Lo que hace realmente
+- Vosk solo puede elegir entre una **lista cerrada de frases**. Todo lo demás lo marca como `[unk]` y lo descarta.
+- Solo ejecuta una orden si la confianza es de 0.70 o más.
+- Las órdenes están en la tabla `ORDENES` (frase → acción): abrir Spotify, controlar el volumen y abrir un juego de Steam con `steam://rungameid/ID`.
+- `arrancar_zero.bat` lo lanza con doble clic, sin abrir VS Code.
+
+### Resultados
+- Con el modelo pequeño reconoce todas las órdenes, aunque hable flojo.
+- El modelo grande (1,4 GB) **ignora la lista cerrada** y se inventa frases.
+- El ruido ya no dispara órdenes.
+
+### Lo que he aprendido
+-La primera vez que se ha ejecutado el comando "oye cero abre spotify", me ha sorpendido, pensaba que iba a tardar más en funcionar.
+-Al funcionar por listas cerradas, no es capaz de interpretar frases o palabras no denominadas previamente, sin embargo, para uso personal, mas que suficiente, asi se evitan malentendidos también.
+### Limitaciones
+- Cualquiera que diga «oye cero» puede darle órdenes, porque aún no reconoce mi voz.
+- El micrófono queda abierto mientras Zero está en marcha.
+
 ## Uso de IA
 Código generado con ayuda de Claude. La idea, el diseño, las pruebas y las conclusiones son mías.
 
