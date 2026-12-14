@@ -50,6 +50,35 @@ Asistente de voz propio para PC y móvil. Funciona **sin Internet**: tu voz no s
 - Cualquiera que diga «oye cero» puede darle órdenes, porque aún no reconoce mi voz.
 - El micrófono queda abierto mientras Zero está en marcha.
 
+## Prueba 3: voz de calidad y arranque automático
+
+### Lo que yo creo que hace
+-Implementamos un modelo de voz a nuestro gusto para asi sentirnos mas comodos con nuestro asistente.
+
+### Lo que hace realmente
+- Responde con una voz neuronal (Piper, `es_ES-sharvard-medium`, hablante masculino) que funciona sin Internet. Si falla, usa la voz Helena de Windows.
+
+### Resultados
+- Tras reiniciar el portátil, Zero arranca solo, dice «Zero preparado» y abre Spotify con «oye zero, abre Spotify».
+- Voces probadas en mis cascos inalámbricos G435:
+  - `davefx-medium`: robótica y se traba («esta re mi voz»). Descartada.
+  - `carlfm-x_low`: suena a Rajoy. Guardada por si algún día le doy un tono humorístico.
+  - `es_MX-claude-high` y `mls`: no me convencen. Descartadas.
+  - `sharvard-medium`: pronuncia bien en las dos versiones, la masculina y la femenina. **Elegida: masculina.**
+- Al principio se cortaban el inicio y el final de las frases: los cascos tardan en "despertar". Se solucionó añadiendo 300 ms de silencio y reproduciendo cada frase en un solo bloque.
+- «Zero» se pronunciaba «cer»; escribiéndolo como «Cero» lo dice bien.
+- Error típico: cambiar el `.py` con Zero en marcha no sirve, hay que pararlo y volver a abrirlo.
+
+### Lo que he aprendido
+-Añadir librerias de voces de piper, incluso mas adelante de kokoro o xtts.
+-Programar una tarea para el inicio del sistema.
+
+### Limitaciones
+- La voz se descarga una vez (unos 60 MB) y no se sube a GitHub.
+- El micrófono está abierto desde que inicio sesión hasta que apago Zero.
+- Sigue sin reconocer mi voz: cualquiera puede darle órdenes.
+- Al no tener ventana, los errores leves no se ven.
+
 ## Uso de IA
 Código generado con ayuda de Claude. La idea, el diseño, las pruebas y las conclusiones son mías.
 
