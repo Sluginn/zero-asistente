@@ -6,6 +6,8 @@ Igual que la prueba 2 («oye cero» + lista cerrada de órdenes), pero:
   Si Piper falla, usa la voz Helena de Windows (pyttsx3).
 - Puede arrancar oculto con pythonw.exe al iniciar Windows.
 - Se apaga diciendo «oye cero, apágate».
+- Órdenes del sistema: bloquear, apagar/reiniciar el PC (con confirmación y
+  30 s para cancelar), mostrar el escritorio y abrir programas de Windows.
 No guarda audio ni texto.
 
 Uso:
@@ -14,6 +16,8 @@ Uso:
     python zero_prueba3.py --lista-micros
     python zero_prueba3.py --prueba-voz    (solo dice una frase y sale)
 """
+
+import os
 
 # ============================================================================
 # CONFIGURACIÓN: lo que puedes tocar sin miedo
@@ -34,8 +38,14 @@ VELOCIDAD_RESPALDO = 170             # palabras por minuto de la voz de respaldo
 PALABRA_ACTIVACION = "oye cero"      # Vosk escribe "cero", no "zero"
 SEGUNDOS_ESCUCHA = 6
 CONFIANZA_MINIMA = 0.70
+MOSTRAR_DESCARTES = False            # True = enseña en pantalla todo lo que oye y descarta
 MICRO = 2                         # None = micrófono por defecto. Pon un número para fijar uno
 PASOS_VOLUMEN = 5                    # cada paso son 2 % -> 5 pasos = 10 %
+
+# --- Órdenes del sistema ---
+CONFIANZA_PELIGROSAS = 0.85          # apagar/reiniciar piden más seguridad al oírlas
+SEGUNDOS_CONFIRMAR = 8               # tiempo para decir «sí» o «no»
+RETRASO_APAGADO = 30                 # segundos antes de apagar: da tiempo a «cancela el apagado»
 
 # --- Playlists de Spotify ---
 # "nombre que dices" -> código de la playlist.
@@ -51,6 +61,10 @@ PLAYLISTS = {
 PLAYLIST_MUSICA = "top"             # la que suena con «pon música»
 MODELO_GRANDE_BUSQUEDA = True        # usa el modelo grande de Vosk solo para buscar canciones
 SEGUNDOS_BUSQUEDA = 8                # tiempo para decir la canción tras «busca canción»
+SEGUNDOS_DICTADO = 12                # tiempo para EMPEZAR a dictar tras «escribe»
+SILENCIO_FIN_DICTADO = 2.5           # segundos callado para dar el dictado por terminado
+MAX_DICTADO = 90                     # segundos máximos de un dictado
+PULSAR_ENTER_DICTADO = False         # True = pulsa Intro después de pegar (p. ej. en chats)
 ESPERA_SPOTIFY = 4                   # segundos hasta que Spotify carga la playlist
 
 # --- Órdenes: frase -> (acción, dato) ---
@@ -59,13 +73,20 @@ ESPERA_SPOTIFY = 4                   # segundos hasta que Spotify carga la playl
 #   "playlist" -> nombre de PLAYLISTS (las órdenes «pon <nombre>» se crean solas)
 #   "musica"   -> "pausa", "sigue", "siguiente" o "anterior"
 #   "buscar"   -> pregunta «¿Qué canción?» y la busca en Spotify (texto libre)
+#   "dictar"   -> pregunta «¿Qué escribo?» y pega lo que digas donde esté el cursor
+#   "sistema"  -> "bloquear", "apagar", "reiniciar", "cancelar_apagado" o "escritorio"
+#   "respuesta"-> True (sí) o False (no): solo sirve cuando Zero pide confirmación
 #   "salir"    -> apaga Zero
+# Si Vosk no conoce alguna palabra de una frase, avisa al arrancar y la ignora.
 ORDENES = {
     "abre spotify":      ("abrir", "spotify:"),
     "abre música":       ("abrir", "spotify:"),
     "pon música":        ("playlist", PLAYLIST_MUSICA),
     "busca canción":     ("buscar", None),
     "pon canción":       ("buscar", None),
+    "escribe":           ("dictar", None),
+    "dicta":             ("dictar", None),
+    "toma nota":         ("dictar", None),
     "pausa":             ("musica", "pausa"),
     "para la música":    ("musica", "pausa"),
     "sigue":             ("musica", "sigue"),
@@ -79,7 +100,42 @@ ORDENES = {
     "para de":           ("salir", None),   # así suele oír Vosk «apágate»
     "para de escuchar":  ("salir", None),
     "adiós":             ("salir", None),
+
+    # --- Sistema ---
+    # Apagar/reiniciar DESACTIVADO por decisión de Javier (17/12). Para volver a
+    # activarlo, quita el «# » de esas líneas y de las respuestas «sí/no» de abajo.
+    "bloquea el ordenador":      ("sistema", "bloquear"),
+    "bloquea el portátil":       ("sistema", "bloquear"),
+    # "apaga el ordenador":        ("sistema", "apagar"),
+    # "apaga el portátil":         ("sistema", "apagar"),
+    # "reinicia el ordenador":     ("sistema", "reiniciar"),
+    # "reinicia el portátil":      ("sistema", "reiniciar"),
+    # "cancela el apagado":        ("sistema", "cancelar_apagado"),
+    # "no apagues":                ("sistema", "cancelar_apagado"),
+    "muestra el escritorio":     ("sistema", "escritorio"),
+    "minimiza todo":             ("sistema", "escritorio"),
+    "sube mucho el volumen":     ("volumen", "subir_mucho"),
+    "baja mucho el volumen":     ("volumen", "bajar_mucho"),
+    "quita el silencio":         ("volumen", "silencio"),   # la tecla silencio alterna
+
+    # --- Programas de Windows ---
+    "abre el navegador":         ("abrir", "msedge"),        # cambia por "chrome" o "firefox"
+    "abre la calculadora":       ("abrir", "calc"),
+    "abre el bloc de notas":     ("abrir", "notepad"),
+    "abre el explorador":        ("abrir", "explorer"),
+    "abre mis documentos":       ("abrir", os.path.expanduser("~/Documents")),
+    "abre las descargas":        ("abrir", os.path.expanduser("~/Downloads")),
+    "abre la configuración":     ("abrir", "ms-settings:"),
+    "abre el administrador de tareas": ("abrir", "taskmgr"),
+    "abre steam":                ("abrir", "steam:"),
+
+    # --- Respuestas a «¿Seguro?» ---
+    # "sí":                ("respuesta", True),
+    # "vale":              ("respuesta", True),
+    # "no":                ("respuesta", False),
+    # "cancela":           ("respuesta", False),
 }
+ORDENES_PELIGROSAS = {"apagar", "reiniciar"}
 for _nombre in PLAYLISTS:
     ORDENES[f"pon {_nombre}"] = ("playlist", _nombre)
     ORDENES[f"pon playlist {_nombre}"] = ("playlist", _nombre)
@@ -330,6 +386,96 @@ def pulsar_boton_play(es_valido=boton_playlist, el_primero=False, el_de_arriba=F
         return False
 
 
+# --- Dictado -------------------------------------------------------------------
+# Palabras que dices y el signo que se escribe (las largas primero).
+SIGNOS_DICTADO = [
+    (" punto y aparte", ".\n"),
+    (" punto y coma", ";"),
+    (" dos puntos", ":"),
+    (" coma", ","),
+    (" punto", "."),
+    (" abre interrogación", " ¿"),
+    (" cierra interrogación", "?"),
+    (" interrogación", "?"),
+    (" exclamación", "!"),
+    (" nueva línea", "\n"),
+]
+
+
+def preparar_dictado(texto):
+    texto = " " + texto.strip()
+    for palabra, signo in SIGNOS_DICTADO:
+        texto = texto.replace(palabra, signo)
+    texto = texto.replace("¿ ", "¿").replace("\n ", "\n").strip()
+    # Mayúscula al principio y después de . ? ! ¿ o salto de línea.
+    resultado, mayuscula = [], True
+    for letra in texto:
+        if mayuscula and letra.isalpha():
+            letra, mayuscula = letra.upper(), False
+        elif letra in ".?!¿\n":
+            mayuscula = True
+        resultado.append(letra)
+    return "".join(resultado)
+
+
+def copiar_al_portapapeles(texto):
+    """Pone el texto en el portapapeles de Windows y lo marca para que NO se guarde
+    en el historial (Windows + V) ni se sincronice con la nube."""
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalLock.restype = wintypes.LPVOID
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.RegisterClipboardFormatW.restype = wintypes.UINT
+    user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+
+    def poner(formato, datos_bytes):
+        memoria = kernel32.GlobalAlloc(0x0002, len(datos_bytes))   # GMEM_MOVEABLE
+        puntero = kernel32.GlobalLock(memoria)
+        ctypes.memmove(puntero, datos_bytes, len(datos_bytes))
+        kernel32.GlobalUnlock(memoria)
+        user32.SetClipboardData(formato, memoria)
+
+    for _ in range(10):                  # otro programa puede tenerlo ocupado un instante
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        user32.EmptyClipboard()
+        poner(13, (texto + "\0").encode("utf-16-le"))             # CF_UNICODETEXT
+        # Marcas de privacidad que respeta Windows 10/11.
+        poner(user32.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"), b"\0")
+        cero = (0).to_bytes(4, "little")
+        poner(user32.RegisterClipboardFormatW("CanIncludeInClipboardHistory"), cero)
+        poner(user32.RegisterClipboardFormatW("CanUploadToCloudClipboard"), cero)
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
+def dictar(texto, voz):
+    texto = preparar_dictado(texto)
+    if not copiar_al_portapapeles(texto):
+        voz.decir("No he podido usar el portapapeles")
+        return
+    # Ctrl + V: pega donde tengas el cursor.
+    user32 = ctypes.windll.user32
+    user32.keybd_event(0x11, 0, 0, 0)
+    user32.keybd_event(0x56, 0, 0, 0)
+    user32.keybd_event(0x56, 0, 2, 0)
+    user32.keybd_event(0x11, 0, 2, 0)
+    if PULSAR_ENTER_DICTADO:
+        time.sleep(0.1)
+        pulsar_tecla(0x0D, 1)
+    print(f"Zero: escrito -> {texto!r}")
+
+
 def buscar_cancion(texto, voz):
     """Abre la búsqueda de Spotify y pone la primera canción que salga.
     Solo se envía a Spotify lo que has dicho, igual que si lo escribieras en su buscador."""
@@ -362,6 +508,33 @@ def control_musica(accion):
     print(f"Zero: música -> {accion}")
 
 
+def accion_sistema(accion, voz):
+    """Órdenes de Windows. Todo local: usa funciones del propio sistema."""
+    if accion == "bloquear":
+        voz.decir("Bloqueando")
+        ctypes.windll.user32.LockWorkStation()
+    elif accion in ("apagar", "reiniciar"):
+        opcion = "/s" if accion == "apagar" else "/r"
+        # shutdown con retraso: se puede cancelar con «cancela el apagado» o «shutdown /a».
+        codigo = os.system(f"shutdown {opcion} /t {RETRASO_APAGADO}")
+        if codigo == 0:
+            verbo = "Apago" if accion == "apagar" else "Reinicio"
+            voz.decir(f"{verbo} en {RETRASO_APAGADO} segundos. Di cancela el apagado para pararlo")
+        else:
+            voz.decir("No he podido hacerlo")
+    elif accion == "cancelar_apagado":
+        codigo = os.system("shutdown /a")
+        voz.decir("Apagado cancelado" if codigo == 0 else "No había ningún apagado pendiente")
+    elif accion == "escritorio":
+        # Windows + D
+        user32 = ctypes.windll.user32
+        user32.keybd_event(0x5B, 0, 0, 0)
+        user32.keybd_event(0x44, 0, 0, 0)
+        user32.keybd_event(0x44, 0, 2, 0)
+        user32.keybd_event(0x5B, 0, 2, 0)
+    print(f"Zero: sistema -> {accion}")
+
+
 def ejecutar(frase, voz):
     """Ejecuta la orden. Devuelve False si hay que apagar Zero."""
     tipo, dato = ORDENES[frase]
@@ -376,9 +549,13 @@ def ejecutar(frase, voz):
     elif tipo == "musica":
         control_musica(dato)
     elif tipo == "volumen":
-        teclas = {"subir": (0xAF, PASOS_VOLUMEN), "bajar": (0xAE, PASOS_VOLUMEN), "silencio": (0xAD, 1)}
+        teclas = {"subir": (0xAF, PASOS_VOLUMEN), "bajar": (0xAE, PASOS_VOLUMEN),
+                  "subir_mucho": (0xAF, PASOS_VOLUMEN * 3), "bajar_mucho": (0xAE, PASOS_VOLUMEN * 3),
+                  "silencio": (0xAD, 1)}
         pulsar_tecla(*teclas[dato])
         print(f"Zero: volumen -> {dato}")
+    elif tipo == "sistema":
+        accion_sistema(dato, voz)
     elif tipo == "salir":
         voz.decir("Hasta luego")
         return False
@@ -409,27 +586,32 @@ def frases_validas(modelo):
     return validas
 
 
-def crear_gramatica(validas):
-    gramatica = [PALABRA_ACTIVACION]
-    gramatica += [f"{PALABRA_ACTIVACION} {f}" for f in validas]
-    gramatica += validas
+def crear_gramatica(validas, con_activacion=True):
+    """Dos listas: una para el modo normal (todo empieza por «oye cero») y otra
+    corta para cuando Zero ya te está escuchando (tras «¿Sí?» o «¿Seguro?»)."""
+    if con_activacion:
+        gramatica = [PALABRA_ACTIVACION] + [f"{PALABRA_ACTIVACION} {f}" for f in validas]
+    else:
+        gramatica = list(validas)
     gramatica.append("[unk]")
     return json.dumps(gramatica, ensure_ascii=False)
 
 
 def leer_resultado(reconocedor):
+    """Devuelve (texto, confianza), o (None, 0) si no hay nada útil."""
     datos = json.loads(reconocedor.Result())
     texto = datos.get("text", "").strip()
     palabras = datos.get("result", [])
     if "[unk]" in texto:
-        return NO_ENTENDIDO if texto.startswith(PALABRA_ACTIVACION) else None
+        return (NO_ENTENDIDO, 0) if texto.startswith(PALABRA_ACTIVACION) else (None, 0)
     if not texto or not palabras:
-        return None
+        return None, 0
     confianza = min(p.get("conf", 0) for p in palabras)
     if confianza < CONFIANZA_MINIMA:
-        print(f"(descartado por baja confianza {confianza:.2f}: {texto})")
-        return None
-    return texto
+        if MOSTRAR_DESCARTES:
+            print(f"(descartado por baja confianza {confianza:.2f}: {texto})")
+        return None, 0
+    return texto, confianza
 
 
 def vaciar_cola():
@@ -461,8 +643,12 @@ def escuchar(voz, micro):
 
     info_micro = buscar_micro(micro)
     frecuencia = int(info_micro["default_samplerate"])
-    reconocedor = KaldiRecognizer(modelo, frecuencia, crear_gramatica(validas))
-    reconocedor.SetWords(True)
+    # Modo normal: solo frases que empiezan por «oye cero».
+    rec_normal = KaldiRecognizer(modelo, frecuencia, crear_gramatica(validas))
+    rec_normal.SetWords(True)
+    # Modo escucha (tras «¿Sí?» o «¿Seguro?»): órdenes sueltas, unos segundos.
+    rec_corto = KaldiRecognizer(modelo, frecuencia, crear_gramatica(validas, False))
+    rec_corto.SetWords(True)
     # Para buscar canciones (texto libre) el modelo grande entiende mucho mejor.
     # Con la lista cerrada de órdenes se sigue usando el pequeño, que es el que la respeta.
     modelo_libre = modelo
@@ -477,31 +663,84 @@ def escuchar(voz, micro):
 
     escuchando_hasta = 0
     buscando_hasta = 0
+    modo_libre = "buscar"     # "buscar" (canción) o "dictar"
+    dictado_partes, ultima_voz, ultimo_parcial, dictado_inicio = [], 0, "", 0
+    pendiente = None          # orden peligrosa esperando «sí» o «no»
+    pendiente_hasta = 0
     with sd.RawInputStream(samplerate=frecuencia, blocksize=8000, device=micro,
                            dtype="int16", channels=1, callback=al_recibir_audio):
         while True:
             datos = cola_audio.get()
 
-            # Modo búsqueda: escucha texto libre unos segundos tras «busca canción».
+            # Dictado: junta frases hasta que te callas SILENCIO_FIN_DICTADO segundos.
+            if buscando_hasta and modo_libre == "dictar":
+                ahora = time.time()
+                if libre.AcceptWaveform(datos):
+                    trozo = json.loads(libre.Result()).get("text", "").strip()
+                    if trozo:
+                        dictado_partes.append(trozo)
+                        print(f"> (dictar) {trozo}")
+                        ultima_voz = ahora
+                else:
+                    parcial = json.loads(libre.PartialResult()).get("partial", "")
+                    if parcial and parcial != ultimo_parcial:
+                        ultima_voz = ahora          # sigues hablando
+                    ultimo_parcial = parcial
+                terminado = (ultima_voz and ahora - ultima_voz > SILENCIO_FIN_DICTADO) \
+                    or ahora - dictado_inicio > MAX_DICTADO
+                if terminado:
+                    final = json.loads(libre.FinalResult()).get("text", "").strip()
+                    if final:
+                        dictado_partes.append(final)
+                    buscando_hasta = 0
+                    if dictado_partes:
+                        dictar(" ".join(dictado_partes), voz)
+                    else:
+                        voz.decir("No he oído nada")
+                elif not ultima_voz and ahora > buscando_hasta:
+                    buscando_hasta = 0
+                    voz.decir("No he oído nada")
+                if not buscando_hasta:
+                    vaciar_cola()
+                    rec_normal.Reset(); rec_corto.Reset()
+                continue
+
+            # Búsqueda de canción: texto libre unos segundos tras «busca canción».
             if buscando_hasta:
                 if time.time() > buscando_hasta:
                     buscando_hasta = 0
-                    voz.decir("No he oído la canción")
+                    voz.decir("No he oído la canción" if modo_libre == "buscar" else "No he oído nada")
                 elif libre.AcceptWaveform(datos):
                     texto = json.loads(libre.Result()).get("text", "").strip()
                     if texto:
-                        print(f"> (búsqueda) {texto}")
+                        print(f"> ({modo_libre}) {texto}")
                         buscando_hasta = 0
-                        buscar_cancion(texto, voz)
+                        if modo_libre == "buscar":
+                            buscar_cancion(texto, voz)
+                        else:
+                            dictar(texto, voz)
                 if not buscando_hasta:
                     vaciar_cola()
-                    reconocedor.Reset()
+                    rec_normal.Reset(); rec_corto.Reset()
                 continue
 
+            if pendiente and time.time() > pendiente_hasta:
+                pendiente = None
+                voz.decir("No he oído respuesta. No hago nada")
+                vaciar_cola()
+                rec_normal.Reset(); rec_corto.Reset()
+                continue
+
+            en_escucha = pendiente or time.time() < escuchando_hasta
+            reconocedor = rec_corto if en_escucha else rec_normal
             if not reconocedor.AcceptWaveform(datos):
                 continue
-            texto = leer_resultado(reconocedor)
+            texto, confianza = leer_resultado(reconocedor)
             if texto is None:
+                continue
+            if not en_escucha and texto != NO_ENTENDIDO and not texto.startswith(PALABRA_ACTIVACION):
+                if MOSTRAR_DESCARTES:
+                    print(f"(sin «{PALABRA_ACTIVACION}»: {texto})")
                 continue
 
             seguir = True
@@ -511,16 +750,40 @@ def escuchar(voz, micro):
                 print(f"> {texto}")
                 activa = texto.startswith(PALABRA_ACTIVACION)
                 orden = texto[len(PALABRA_ACTIVACION):].strip() if activa else texto
-                if activa and not orden:
+                tipo = ORDENES[orden][0] if orden in ORDENES else None
+                if tipo == "respuesta":
+                    # «sí»/«no» solo cuentan si Zero acaba de preguntar «¿Seguro?».
+                    if pendiente:
+                        accion, pendiente = pendiente, None
+                        if ORDENES[orden][1]:
+                            accion_sistema(accion, voz)
+                        else:
+                            voz.decir("Vale, no hago nada")
+                elif activa and not orden:
                     voz.decir("¿Sí?")
                     escuchando_hasta = time.time() + SEGUNDOS_ESCUCHA
                 elif orden in ORDENES and (activa or time.time() < escuchando_hasta):
                     escuchando_hasta = 0
-                    if ORDENES[orden][0] == "buscar":
-                        voz.decir("¿Qué canción?")
+                    if tipo == "sistema" and ORDENES[orden][1] in ORDENES_PELIGROSAS:
+                        if confianza < CONFIANZA_PELIGROSAS:
+                            print(f"(orden peligrosa con poca confianza {confianza:.2f}: ignorada)")
+                        else:
+                            pendiente = ORDENES[orden][1]
+                            pendiente_hasta = time.time() + SEGUNDOS_CONFIRMAR
+                            verbo = "apagar" if pendiente == "apagar" else "reiniciar"
+                            voz.decir(f"¿Seguro que quieres {verbo} el ordenador? Di sí o no")
+                        vaciar_cola()
+                        rec_normal.Reset(); rec_corto.Reset()
+                        continue
+                    if tipo in ("buscar", "dictar"):
+                        modo_libre = tipo
+                        voz.decir("¿Qué canción?" if tipo == "buscar" else "¿Qué escribo?")
                         vaciar_cola()
                         libre.Reset()
-                        buscando_hasta = time.time() + SEGUNDOS_BUSQUEDA
+                        espera = SEGUNDOS_BUSQUEDA if tipo == "buscar" else SEGUNDOS_DICTADO
+                        buscando_hasta = time.time() + espera
+                        dictado_partes, ultima_voz, ultimo_parcial = [], 0, ""
+                        dictado_inicio = time.time()
                         continue
                     seguir = ejecutar(orden, voz)
                 elif time.time() < escuchando_hasta:
@@ -530,7 +793,7 @@ def escuchar(voz, micro):
             if not seguir:
                 return
             vaciar_cola()          # que no se escuche a sí mismo
-            reconocedor.Reset()
+            rec_normal.Reset(); rec_corto.Reset()
 
 
 def main():
