@@ -76,6 +76,7 @@ ESPERA_SPOTIFY = 4                   # segundos hasta que Spotify carga la playl
 #   "dictar"   -> pregunta «¿Qué escribo?» y pega lo que digas donde esté el cursor
 #   "sistema"  -> "bloquear", "apagar", "reiniciar", "cancelar_apagado" o "escritorio"
 #   "respuesta"-> True (sí) o False (no): solo sirve cuando Zero pide confirmación
+#   "modo"     -> nombre de MODOS (más abajo): abre varias cosas a la vez
 #   "salir"    -> apaga Zero
 # Si Vosk no conoce alguna palabra de una frase, avisa al arrancar y la ignora.
 ORDENES = {
@@ -140,6 +141,55 @@ for _nombre in PLAYLISTS:
     ORDENES[f"pon {_nombre}"] = ("playlist", _nombre)
     ORDENES[f"pon playlist {_nombre}"] = ("playlist", _nombre)
     ORDENES[f"pon la playlist {_nombre}"] = ("playlist", _nombre)
+
+# --- Páginas web: "frase que dices" -> dirección ---
+# Se abren en tu navegador predeterminado. Vosk no conoce muchas palabras en
+# inglés ("github", "youtube"...): si no la conoce, avisa al arrancar y la ignora.
+# En ese caso usa un nombre en español, como "abre los vídeos".
+WEBS = {
+    "abre youtube":           "https://www.youtube.com",
+    "abre los vídeos":        "https://www.youtube.com",
+    "abre el correo":         "https://mail.google.com",
+    "abre github":            "https://github.com/Sluginn",
+    "abre el repositorio":    "https://github.com/Sluginn/zero-asistente",
+    "abre el traductor":      "https://www.deepl.com/translator",
+    "abre el diccionario":    "https://dle.rae.es",
+    "abre el aula virtual":   "https://aula.iesjulioverne.es/my/",   # la web de tu instituto
+}
+for _frase, _web in WEBS.items():
+    if "PEGA_AQUI" not in _web:
+        ORDENES[_frase] = ("abrir", _web)
+
+# --- Modos: «oye cero, modo <nombre>» abre varias cosas a la vez ---
+#   "abrir"    -> lista de webs, programas o carpetas
+#   "playlist" -> nombre de PLAYLISTS que se pone después, o None para ninguna
+#   "decir"    -> lo que contesta Zero
+MODOS = {
+    "estudio": {
+        "abrir": [
+            "https://developer.mozilla.org/es/",       # MDN: HTML, CSS y JavaScript
+            "https://www.w3schools.com/",
+            "https://github.com/Sluginn",
+            "https://aula.iesjulioverne.es/my/",
+            "https://drive.google.com/drive/u/1/my-drive",
+            # "code",                                   # Visual Studio Code
+        ],
+        "playlist": "piano",          # p. ej. "piano" para estudiar con música
+        "decir": "Modo estudio. A por ello",
+    },
+     "descanso": {
+         "abrir": [
+            "https://www.youtube.com",
+            "https://twitch.com"
+         ],
+         "playlist": "top",
+         "decir": "Modo descanso",
+     },
+}
+for _nombre in MODOS:
+    ORDENES[f"pon modo {_nombre}"] = ("modo", _nombre)
+    ORDENES[f"modo {_nombre}"] = ("modo", _nombre)
+    ORDENES[f"activa el modo {_nombre}"] = ("modo", _nombre)
 
 # ============================================================================
 
@@ -535,6 +585,26 @@ def accion_sistema(accion, voz):
     print(f"Zero: sistema -> {accion}")
 
 
+def activar_modo(nombre, voz):
+    modo = MODOS[nombre]
+    voz.decir(modo.get("decir") or f"Modo {nombre}")
+    fallos = 0
+    for cosa in modo.get("abrir", []):
+        if "PEGA_AQUI" in cosa:
+            continue
+        try:
+            os.startfile(cosa)
+        except OSError:
+            print(f"(no he podido abrir {cosa})")
+            fallos += 1
+        time.sleep(0.7)                   # que el navegador no se atasque con todas a la vez
+    if modo.get("playlist"):
+        time.sleep(1)
+        poner_playlist(modo["playlist"], voz)
+    if fallos:
+        voz.decir(f"No he podido abrir {fallos} cosas")
+
+
 def ejecutar(frase, voz):
     """Ejecuta la orden. Devuelve False si hay que apagar Zero."""
     tipo, dato = ORDENES[frase]
@@ -544,6 +614,8 @@ def ejecutar(frase, voz):
             voz.decir("Hecho")
         except OSError:
             voz.decir("No he podido abrirlo")
+    elif tipo == "modo":
+        activar_modo(dato, voz)
     elif tipo == "playlist":
         poner_playlist(dato, voz)
     elif tipo == "musica":
