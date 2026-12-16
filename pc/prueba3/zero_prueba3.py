@@ -34,24 +34,51 @@ VELOCIDAD_RESPALDO = 170             # palabras por minuto de la voz de respaldo
 PALABRA_ACTIVACION = "oye cero"      # Vosk escribe "cero", no "zero"
 SEGUNDOS_ESCUCHA = 6
 CONFIANZA_MINIMA = 0.70
-MICRO = None                         # None = micrófono por defecto. Pon un número para fijar uno
+MICRO = 2                         # None = micrófono por defecto. Pon un número para fijar uno
 PASOS_VOLUMEN = 5                    # cada paso son 2 % -> 5 pasos = 10 %
 
+# --- Playlists de Spotify ---
+# "nombre que dices" -> código de la playlist.
+# El código está en el enlace de compartir, entre "playlist/" y "?":
+#   https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=...  ->  37i9dQZF1DXcBWIGoYBM5M
+# Se dice: «oye cero, pon <nombre>». Nombres cortos y en español: Vosk no conoce
+# casi ninguna palabra en inglés (si no la conoce, avisa al arrancar y la ignora).
+PLAYLISTS = {
+    "top":       "https://open.spotify.com/playlist/2yogNzUuxz3ufy3GyqxtaJ?si=b5fcc9f7cb6c4129",
+    "piano":      "https://open.spotify.com/playlist/4dxOK5gkxSxhWIenOPxh7N?si=c5c1e27fdd014575",
+    "dj":   "https://open.spotify.com/playlist/6Y5RJ6TFpx0J0UMZoYMKSe?si=987c2d5cd7e04b17",
+}
+PLAYLIST_MUSICA = "top"             # la que suena con «pon música»
+ESPERA_SPOTIFY = 4                   # segundos hasta que Spotify carga la playlist
+
 # --- Órdenes: frase -> (acción, dato) ---
-#   "abrir"   -> programa, archivo o enlace (spotify:, steam://rungameid/ID, ruta .exe)
-#   "volumen" -> "subir", "bajar" o "silencio"
-#   "salir"   -> apaga Zero
+#   "abrir"    -> programa, archivo o enlace (spotify:, steam://rungameid/ID, ruta .exe)
+#   "volumen"  -> "subir", "bajar" o "silencio"
+#   "playlist" -> nombre de PLAYLISTS (las órdenes «pon <nombre>» se crean solas)
+#   "musica"   -> "pausa", "sigue", "siguiente" o "anterior"
+#   "salir"    -> apaga Zero
 ORDENES = {
     "abre spotify":      ("abrir", "spotify:"),
     "abre música":       ("abrir", "spotify:"),
-    "pon música":        ("abrir", "spotify:"),
+    "pon música":        ("playlist", PLAYLIST_MUSICA),
+    "pausa":             ("musica", "pausa"),
+    "para la música":    ("musica", "pausa"),
+    "sigue":             ("musica", "sigue"),
+    "siguiente canción": ("musica", "siguiente"),
+    "canción anterior":  ("musica", "anterior"),
     "sube el volumen":   ("volumen", "subir"),
     "baja el volumen":   ("volumen", "bajar"),
     "silencio":          ("volumen", "silencio"),
     "abre el juego":     ("abrir", "steam://rungameid/730"),   # cambia 730 por tu juego
     "apágate":           ("salir", None),
+    "para de":           ("salir", None),   # así suele oír Vosk «apágate»
     "para de escuchar":  ("salir", None),
+    "adiós":             ("salir", None),
 }
+for _nombre in PLAYLISTS:
+    ORDENES[f"pon {_nombre}"] = ("playlist", _nombre)
+    ORDENES[f"pon playlist {_nombre}"] = ("playlist", _nombre)
+    ORDENES[f"pon la playlist {_nombre}"] = ("playlist", _nombre)
 
 # ============================================================================
 
@@ -162,6 +189,134 @@ def pulsar_tecla(codigo, veces):
         ctypes.windll.user32.keybd_event(codigo, 0, 2, 0)
 
 
+# Teclas multimedia de Windows: las entiende Spotify aunque esté minimizado.
+TECLA_PLAY_PAUSA = 0xB3
+TECLA_SIGUIENTE = 0xB0
+TECLA_ANTERIOR = 0xB1
+
+
+def ventana_spotify():
+    """(identificador, título) de la ventana de Spotify, o (None, None) si no está abierto.
+    Si suena algo, el título es «Artista - Canción»; si está parado, empieza por «Spotify».
+    Solo lee el título en este PC: no se conecta a nada."""
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    encontrados = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def revisar(hwnd, _):
+        largo = user32.GetWindowTextLengthW(hwnd)
+        if largo == 0:
+            return True
+        clase = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, clase, 256)
+        if not clase.value.startswith("Chrome_WidgetWin"):
+            return True
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        proceso = kernel32.OpenProcess(0x1000, False, pid.value)  # solo consultar nombre
+        if not proceso:
+            return True
+        ruta = ctypes.create_unicode_buffer(512)
+        tam = ctypes.c_ulong(512)
+        kernel32.QueryFullProcessImageNameW(proceso, 0, ruta, ctypes.byref(tam))
+        kernel32.CloseHandle(proceso)
+        if ruta.value.lower().endswith("spotify.exe"):
+            titulo = ctypes.create_unicode_buffer(largo + 1)
+            user32.GetWindowTextW(hwnd, titulo, largo + 1)
+            encontrados.append((hwnd, titulo.value))
+        return True
+
+    user32.EnumWindows(revisar, 0)
+    return encontrados[0] if encontrados else (None, None)
+
+
+def esta_sonando():
+    _, titulo = ventana_spotify()
+    print(f"(título de Spotify: {titulo!r})")
+    return titulo is not None and not titulo.startswith("Spotify")
+
+
+def poner_playlist(nombre, voz):
+    codigo = PLAYLISTS.get(nombre, "")
+    if "playlist/" in codigo:            # vale pegar el enlace entero
+        codigo = codigo.split("playlist/")[1].split("?")[0]
+    if not codigo or "PEGA_AQUI" in codigo:
+        uri = "spotify:"                 # sin código: solo abre Spotify
+        print(f"(la playlist '{nombre}' no tiene código todavía)")
+    else:
+        uri = f"spotify:playlist:{codigo}"
+    if esta_sonando():
+        pulsar_tecla(TECLA_PLAY_PAUSA, 1)   # para lo que suena antes de cambiar
+    try:
+        os.startfile(uri)
+    except OSError:
+        voz.decir("No he podido abrir Spotify")
+        return
+    voz.decir(f"Poniendo {nombre}")
+    time.sleep(ESPERA_SPOTIFY)
+    if esta_sonando():
+        return
+    # La tecla Play seguiría con lo que sonaba antes. Por eso se pulsa el botón
+    # verde grande de la playlist, como harías tú con el ratón.
+    if not pulsar_boton_play():
+        print("(no encuentro el botón de la playlist: uso la tecla Play)")
+        pulsar_tecla(TECLA_PLAY_PAUSA, 1)
+
+
+def pulsar_boton_play():
+    """Busca en la ventana de Spotify los botones «Reproducir»/«Play» y pulsa el más
+    grande, que es el verde de la playlist (el de abajo es más pequeño).
+    Usa la accesibilidad de Windows (la de los lectores de pantalla): todo en local."""
+    try:
+        from pywinauto import Desktop
+    except ImportError:
+        print("(falta pywinauto: pip install pywinauto)")
+        return False
+    hwnd, _ = ventana_spotify()
+    if hwnd is None:
+        return False
+    try:
+        ventana = Desktop(backend="uia").window(handle=hwnd)
+        # La primera vez Spotify tarda en enseñar sus botones a Windows: reintenta.
+        for intento in range(4):
+            candidatos = []
+            for boton in ventana.descendants(control_type="Button"):
+                nombre = boton.window_text().strip().lower()
+                if nombre.startswith(("reproducir", "play")):
+                    r = boton.rectangle()
+                    if r.width() >= 50:          # el verde mide ~71; el de abajo ~40
+                        candidatos.append((r.width() * r.height(), nombre, boton))
+            if candidatos:
+                break
+            time.sleep(1.5)
+        if not candidatos:
+            return False
+        area, nombre, boton = max(candidatos, key=lambda c: c[0])
+        print(f"(pulso el botón '{nombre}')")
+        try:
+            boton.invoke()
+        except Exception:
+            boton.click_input()
+        return True
+    except Exception as error:
+        print(f"(error buscando el botón: {error})")
+        return False
+
+
+def control_musica(accion):
+    sonando = esta_sonando()
+    if accion == "pausa" and sonando:
+        pulsar_tecla(TECLA_PLAY_PAUSA, 1)
+    elif accion == "sigue" and not sonando:
+        pulsar_tecla(TECLA_PLAY_PAUSA, 1)
+    elif accion == "siguiente":
+        pulsar_tecla(TECLA_SIGUIENTE, 1)
+    elif accion == "anterior":
+        pulsar_tecla(TECLA_ANTERIOR, 1)
+    print(f"Zero: música -> {accion}")
+
+
 def ejecutar(frase, voz):
     """Ejecuta la orden. Devuelve False si hay que apagar Zero."""
     tipo, dato = ORDENES[frase]
@@ -171,6 +326,10 @@ def ejecutar(frase, voz):
             voz.decir("Hecho")
         except OSError:
             voz.decir("No he podido abrirlo")
+    elif tipo == "playlist":
+        poner_playlist(dato, voz)
+    elif tipo == "musica":
+        control_musica(dato)
     elif tipo == "volumen":
         teclas = {"subir": (0xAF, PASOS_VOLUMEN), "bajar": (0xAE, PASOS_VOLUMEN), "silencio": (0xAD, 1)}
         pulsar_tecla(*teclas[dato])
