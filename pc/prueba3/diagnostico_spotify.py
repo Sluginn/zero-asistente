@@ -1,7 +1,9 @@
 """Diagnóstico: lista lo que Windows «ve» dentro de la ventana de Spotify.
 No cambia nada ni se conecta a nada. Uso (con Spotify abierto en una playlist):
-    python diagnostico_spotify.py
+    python diagnostico_spotify.py          (solo botones)
+    python diagnostico_spotify.py --todo   (todo, en orden: para la búsqueda)
 """
+import sys
 import time
 from collections import Counter
 
@@ -28,3 +30,11 @@ for b in ventana.descendants(control_type="Button"):
     nombre = b.window_text().strip()
     if nombre:
         print(f"  {r.width():4} x {r.height():<4} {nombre[:70]}")
+
+if "--todo" in sys.argv:
+    print("\nTodo en orden (tipo, ancho x alto, nombre):")
+    for e in ventana.descendants():
+        nombre = e.window_text().strip()
+        if nombre:
+            r = e.rectangle()
+            print(f"  {e.element_info.control_type:10} {r.width():4} x {r.height():<4} {nombre[:70]}")

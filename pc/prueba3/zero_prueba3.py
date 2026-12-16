@@ -49,6 +49,8 @@ PLAYLISTS = {
     "dj":   "https://open.spotify.com/playlist/6Y5RJ6TFpx0J0UMZoYMKSe?si=987c2d5cd7e04b17",
 }
 PLAYLIST_MUSICA = "top"             # la que suena con «pon música»
+MODELO_GRANDE_BUSQUEDA = True        # usa el modelo grande de Vosk solo para buscar canciones
+SEGUNDOS_BUSQUEDA = 8                # tiempo para decir la canción tras «busca canción»
 ESPERA_SPOTIFY = 4                   # segundos hasta que Spotify carga la playlist
 
 # --- Órdenes: frase -> (acción, dato) ---
@@ -56,11 +58,14 @@ ESPERA_SPOTIFY = 4                   # segundos hasta que Spotify carga la playl
 #   "volumen"  -> "subir", "bajar" o "silencio"
 #   "playlist" -> nombre de PLAYLISTS (las órdenes «pon <nombre>» se crean solas)
 #   "musica"   -> "pausa", "sigue", "siguiente" o "anterior"
+#   "buscar"   -> pregunta «¿Qué canción?» y la busca en Spotify (texto libre)
 #   "salir"    -> apaga Zero
 ORDENES = {
     "abre spotify":      ("abrir", "spotify:"),
     "abre música":       ("abrir", "spotify:"),
     "pon música":        ("playlist", PLAYLIST_MUSICA),
+    "busca canción":     ("buscar", None),
+    "pon canción":       ("buscar", None),
     "pausa":             ("musica", "pausa"),
     "para la música":    ("musica", "pausa"),
     "sigue":             ("musica", "sigue"),
@@ -90,6 +95,7 @@ import queue
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import sounddevice as sd
@@ -98,6 +104,7 @@ from vosk import KaldiRecognizer, Model, SetLogLevel
 CARPETA = Path(__file__).resolve().parent
 CARPETA_VOZ = CARPETA / "voz"
 CARPETAS_MODELO = [CARPETA / "modelo", CARPETA.parent / "prueba1" / "modelo"]
+CARPETA_MODELO_GRANDE = CARPETA.parent / "prueba1" / "modelo_grande"
 OCULTO = sys.stdout is None          # con pythonw no hay consola
 NO_ENTENDIDO = "?"
 
@@ -264,9 +271,24 @@ def poner_playlist(nombre, voz):
         pulsar_tecla(TECLA_PLAY_PAUSA, 1)
 
 
-def pulsar_boton_play():
-    """Busca en la ventana de Spotify los botones «Reproducir»/«Play» y pulsa el más
-    grande, que es el verde de la playlist (el de abajo es más pequeño).
+def boton_playlist(nombre, ancho):
+    # El verde de la playlist mide ~71 px; el de la barra de abajo ~40.
+    return nombre.startswith(("reproducir", "play")) and ancho >= 50
+
+
+def boton_mejor_resultado(nombre, ancho):
+    # En la búsqueda, el botón verde del «Mejor resultado» se llama solo «Reproducir».
+    return nombre in ("reproducir", "play") and ancho >= 50
+
+
+def boton_cancion(nombre, ancho):
+    # Cada canción tiene un botón «Reproducir <título> de <artista>».
+    return nombre.startswith(("reproducir ", "play ")) and " de " in nombre
+
+
+def pulsar_boton_play(es_valido=boton_playlist, el_primero=False, el_de_arriba=False):
+    """Busca en la ventana de Spotify los botones «Reproducir»/«Play» que cumplan
+    es_valido y pulsa el más grande (o el primero de la página si el_primero).
     Usa la accesibilidad de Windows (la de los lectores de pantalla): todo en local."""
     try:
         from pywinauto import Desktop
@@ -283,16 +305,20 @@ def pulsar_boton_play():
             candidatos = []
             for boton in ventana.descendants(control_type="Button"):
                 nombre = boton.window_text().strip().lower()
-                if nombre.startswith(("reproducir", "play")):
-                    r = boton.rectangle()
-                    if r.width() >= 50:          # el verde mide ~71; el de abajo ~40
-                        candidatos.append((r.width() * r.height(), nombre, boton))
+                r = boton.rectangle()
+                if es_valido(nombre, r.width()):
+                    candidatos.append((r.width() * r.height(), nombre, boton, r.top))
             if candidatos:
                 break
             time.sleep(1.5)
         if not candidatos:
             return False
-        area, nombre, boton = max(candidatos, key=lambda c: c[0])
+        if el_primero:
+            area, nombre, boton, _ = candidatos[0]
+        elif el_de_arriba:
+            area, nombre, boton, _ = min(candidatos, key=lambda c: c[3])
+        else:
+            area, nombre, boton, _ = max(candidatos, key=lambda c: c[0])
         print(f"(pulso el botón '{nombre}')")
         try:
             boton.invoke()
@@ -302,6 +328,25 @@ def pulsar_boton_play():
     except Exception as error:
         print(f"(error buscando el botón: {error})")
         return False
+
+
+def buscar_cancion(texto, voz):
+    """Abre la búsqueda de Spotify y pone la primera canción que salga.
+    Solo se envía a Spotify lo que has dicho, igual que si lo escribieras en su buscador."""
+    voz.decir(f"Buscando {texto}")
+    try:
+        os.startfile("spotify:search:" + quote(texto))
+    except OSError:
+        voz.decir("No he podido abrir Spotify")
+        return
+    time.sleep(ESPERA_SPOTIFY)
+    # El «Mejor resultado» tiene el botón verde grande (~60 px), pero el botón que
+    # aparece sobre la carátula de cada fila mide casi lo mismo. Por eso se elige
+    # el botón grande que está más arriba en la pantalla: el del mejor resultado.
+    # Primero busca el botón «Reproducir» a secas; si no aparece, el grande más arriba.
+    if not (pulsar_boton_play(boton_mejor_resultado, el_de_arriba=True)
+            or pulsar_boton_play(boton_playlist, el_de_arriba=True)):
+        voz.decir("No he encontrado esa canción")
 
 
 def control_musica(accion):
@@ -418,16 +463,41 @@ def escuchar(voz, micro):
     frecuencia = int(info_micro["default_samplerate"])
     reconocedor = KaldiRecognizer(modelo, frecuencia, crear_gramatica(validas))
     reconocedor.SetWords(True)
+    # Para buscar canciones (texto libre) el modelo grande entiende mucho mejor.
+    # Con la lista cerrada de órdenes se sigue usando el pequeño, que es el que la respeta.
+    modelo_libre = modelo
+    if MODELO_GRANDE_BUSQUEDA and (CARPETA_MODELO_GRANDE / "conf").exists():
+        print("Cargando modelo grande para las búsquedas (tarda un poco)...")
+        modelo_libre = Model(str(CARPETA_MODELO_GRANDE))
+    libre = KaldiRecognizer(modelo_libre, frecuencia)
 
     print(f"Micrófono: {info_micro['name']} ({frecuencia} Hz)")
     print(f"Di '{PALABRA_ACTIVACION}' y una orden. Órdenes: {', '.join(validas)}\n")
     voz.decir("Cero preparado")
 
     escuchando_hasta = 0
+    buscando_hasta = 0
     with sd.RawInputStream(samplerate=frecuencia, blocksize=8000, device=micro,
                            dtype="int16", channels=1, callback=al_recibir_audio):
         while True:
             datos = cola_audio.get()
+
+            # Modo búsqueda: escucha texto libre unos segundos tras «busca canción».
+            if buscando_hasta:
+                if time.time() > buscando_hasta:
+                    buscando_hasta = 0
+                    voz.decir("No he oído la canción")
+                elif libre.AcceptWaveform(datos):
+                    texto = json.loads(libre.Result()).get("text", "").strip()
+                    if texto:
+                        print(f"> (búsqueda) {texto}")
+                        buscando_hasta = 0
+                        buscar_cancion(texto, voz)
+                if not buscando_hasta:
+                    vaciar_cola()
+                    reconocedor.Reset()
+                continue
+
             if not reconocedor.AcceptWaveform(datos):
                 continue
             texto = leer_resultado(reconocedor)
@@ -446,6 +516,12 @@ def escuchar(voz, micro):
                     escuchando_hasta = time.time() + SEGUNDOS_ESCUCHA
                 elif orden in ORDENES and (activa or time.time() < escuchando_hasta):
                     escuchando_hasta = 0
+                    if ORDENES[orden][0] == "buscar":
+                        voz.decir("¿Qué canción?")
+                        vaciar_cola()
+                        libre.Reset()
+                        buscando_hasta = time.time() + SEGUNDOS_BUSQUEDA
+                        continue
                     seguir = ejecutar(orden, voz)
                 elif time.time() < escuchando_hasta:
                     voz.decir("No te he entendido")
